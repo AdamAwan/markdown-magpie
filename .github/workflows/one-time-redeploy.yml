@@ -1,0 +1,10 @@
+name: One-time Magpie redeploy
+on:
+  pull_request:
+    types: [opened, synchronize]
+jobs:
+  redeploy:
+    runs-on: [self-hosted, production, markdown-magpie]
+    steps:
+      - name: Redeploy Magpie
+        run: sudo /usr/local/bin/deploy-markdown-magpie
