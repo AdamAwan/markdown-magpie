@@ -1,0 +1,21 @@
+name: One-time Luna provider config
+on:
+  pull_request:
+    types: [opened, synchronize]
+jobs:
+  configure:
+    runs-on: [self-hosted, production, markdown-magpie]
+    steps:
+      - name: Configure OpenAI Luna and redeploy
+        run: |
+          set -euo pipefail
+          docker run --rm -v /home/adam/infra/vps:/v alpine:latest sh -c '
+            f=/v/magpie/.env
+            setv() { if grep -q "^$1=" "$f"; then sed -i "s#^$1=.*#$1=$2#" "$f"; else printf "\\n%s=%s\\n" "$1" "$2" >> "$f"; fi; }
+            setv AI_PROVIDER openai-compatible
+            setv OPENAI_COMPATIBLE_BASE_URL https://api.openai.com/v1
+            setv OPENAI_COMPATIBLE_MODEL gpt-5.6-luna
+            setv OPENAI_COMPATIBLE_EMBEDDING_BASE_URL https://api.openai.com/v1
+            setv OPENAI_COMPATIBLE_EMBEDDING_MODEL text-embedding-3-small
+          '
+          sudo /usr/local/bin/deploy-markdown-magpie
