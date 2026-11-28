@@ -7,17 +7,9 @@ jobs:
   fix:
     runs-on: [self-hosted, production, markdown-magpie]
     steps:
-      - name: Set Magpie CORS and restart
+      - name: Set Magpie CORS and redeploy
         run: |
           set -euo pipefail
-          cd /home/adam/infra/vps
-          env_file=magpie/.env
-          if grep -q '^CORS_ALLOWED_ORIGINS=' "$env_file"; then
-            sed -i 's#^CORS_ALLOWED_ORIGINS=.*#CORS_ALLOWED_ORIGINS=https://magpie.awanserver.com#' "$env_file"
-          else
-            printf '\nCORS_ALLOWED_ORIGINS=https://magpie.awanserver.com\n' >> "$env_file"
-          fi
-          docker compose up -d --no-deps magpie-api
-          docker compose up -d --no-deps magpie-web magpie-watcher magpie-mcp-http
-          sleep 8
-          docker compose ps -a magpie-api magpie-web magpie-mcp-http
+          docker run --rm -v /home/adam/infra/vps:/v alpine:latest sh -c "if grep -q '^CORS_ALLOWED_ORIGINS=' /v/magpie/.env; then sed -i 's#^CORS_ALLOWED_ORIGINS=.*#CORS_ALLOWED_ORIGINS=https://magpie.awanserver.com#' /v/magpie/.env; else printf '\\nCORS_ALLOWED_ORIGINS=https://magpie.awanserver.com\\n' >> /v/magpie/.env; fi"
+          sudo /usr/local/bin/deploy-markdown-magpie
+          curl -k -fsS --resolve magpie.awanserver.com:443:127.0.0.1 https://magpie.awanserver.com/ >/dev/null
