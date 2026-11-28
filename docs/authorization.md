@@ -56,7 +56,7 @@ route's scope **and** the required capability on the resource's flow.
 
 | Capability | Scope of grant | Gates |
 |---|---|---|
-| `read`   | per flow | Reading proposals, gaps, questions, snapshots, the indexed knowledge base and job content for that flow (list results are filtered; single resources in other flows report 404 — AZ30–AZ34) |
+| `read`   | per flow | Reading proposals, gaps, questions, snapshots, the indexed knowledge base, job content, source-sync runs, reconciliation decisions, maintenance runs and questionnaires for that flow (list results are filtered; single resources in other flows report 404 — AZ30–AZ34, AZ37) |
 | `manage` | per flow | Drafting, publishing, status changes, reconcile for that flow |
 | `ask`    | per flow | Asking questions routed to that flow; also reads that flow's indexed knowledge (AZ32) and its answer jobs (AZ34), and gives feedback on its questions (AZ33) |
 | `admin`  | `*` only | The destructive `POST /api/admin/reset` (wipes all data); on Entra also config writes and question purge (AZ27) |
@@ -197,6 +197,27 @@ in three deliberately-permissive cases.
   `read:knowledge` scope is effectively split — the separation emerges from the
   capability layer rather than a risky scope rename.
 
+## Flow-scoped drafting overrides
+
+- **AZ38** — `manage` on a flow covers only that flow's **own** configuration. The
+  draft routes that accept grounding/target overrides — `POST /api/proposals/from-gap`
+  and `/from-gaps` (`sourceIds`, `destinationId`) and
+  `POST /api/gaps/clusters/:id/proposal` (`destinationId`) — MUST hold them to the
+  resolved flow: every named source MUST be one of the flow's `sourceIds`, and a named
+  destination MUST be the flow's `destinationId`. Otherwise the request is rejected
+  with **404** `source_not_found` / `destination_not_found` and nothing is enqueued. An
+  id outside the flow and an id that does not exist are rejected identically, so other
+  flows' sources and destinations are not enumerable (the AZ30 convention). Only a
+  caller for whom `can(ctx, c, "manage", undefined)` holds — a `*` manager, or the
+  permissive carve-outs (no grants configured AZ11, auth disabled AZ12, a service
+  principal AZ13) — may name configuration outside the flow. An absent or empty
+  `sourceIds` is no override: the flow's own sources apply, and a flow with no sources
+  grounds on **none** (`projectSourceDescriptors` falls back to the first three
+  configured sources only when **no** flow resolved, the legacy un-routed path).
+  Internal callers (the gap reconciler) pass no overrides and are unaffected; the
+  service defaults to the restricted form (`crossFlowOverrides` false), so a new caller
+  fails closed.
+
 ## The `ask` flow, watcher callbacks, and MCP
 
 - **AZ18** — `POST /api/ask` requires the `ask` capability on the **named** flow
@@ -328,6 +349,28 @@ visible flows (`readableFlowIds`, `canAny`; `apps/api/src/auth/capabilities.ts`)
   in); a flow-less job needs `*`. Redaction instead of filtering is deliberate: the
   job list is the operator's view of the queue (an ops admin holds no `read`, AZ17)
   and is paginated by the broker, so dropping rows would make its totals lie.
+- **AZ37** — The remaining flow-scoped reads follow AZ30, each on its resource's own
+  flow (a flow-less one needs `*`):
+  - **Source-sync runs** (`GET /api/source-sync/runs`, `/runs/:id`) carry the plan and
+    the drafted changeset, so they need `read`; an all-sources run (no `flowId`) needs
+    `read` on `*`.
+  - **Reconciliation decisions** (`GET /api/reconciliations`, model rationales about
+    gap clusters) and **maintenance runs** (`GET /api/maintenance-runs`, whose
+    `details` carry findings, conflicts and intent traces) are filtered to `read`
+    flows; a `?flowId=` the caller cannot read yields an empty list.
+  - **Questionnaires** (`GET /api/questionnaires` is filtered to `read` flows) and
+    **questionnaire imports**: every `/:id` route — reads and the `manage` actions
+    alike — reports an unreadable one as 404; a caller that can read but not manage
+    still gets 403 on the actions.
+  - **Seed plans** (`/api/seed-plans/:id` and its actions) need `manage`; a plan the
+    caller cannot manage is a 404.
+  - **Indexed repositories and index stats** (`GET /api/knowledge/repositories`,
+    `/stats`) follow AZ32: only the destination repositories of `read`/`ask` flows
+    are listed and counted.
+
+  These lists have no store-level flow filter, so they are filtered after the
+  `limit` is applied: a restricted caller can get a short page, but never another
+  flow's row, and they report no totals that could disagree.
 
 ## Production safety and the MCP delegation check
 
@@ -402,7 +445,7 @@ everything that differs between providers is computed in one profile per provide
   | Capability | Routes |
   | --- | --- |
   | `admin` | `GET /api/config`, `POST /api/config`, `POST /api/admin/reset` (which also keeps its AZ16 `assertCan(admin)`), `DELETE /api/questions/:id` |
-  | `ops` | `POST /api/jobs`, `POST /api/jobs/:id/{cancel,retry,accept-failure}`, `POST /api/scheduled-tasks/:key/{settings,run}`, `POST /api/fix-patrol/run`, `POST /api/fix-patrol/improve/run`, `POST /api/source-sync/run`, `POST /api/flows/:flowId/seed-bootstrap/run`, `POST /api/knowledge/repositories/index`, `POST /api/proposals/:id/verify-closure` (the maintenance watcher's callback: its service principal is always admitted) |
+  | `ops` | `POST /api/jobs`, `POST /api/jobs/:id/{cancel,retry,accept-failure}`, `POST /api/scheduled-tasks/:key/{settings,run}`, `POST /api/fix-patrol/run`, `POST /api/fix-patrol/improve/run`, `POST /api/source-sync/run`, `POST /api/flows/:flowId/seed-bootstrap/run`, `POST /api/knowledge/repositories/index`, `POST /api/proposals/:id/verify-closure` (the maintenance watcher's callback: its service principal is always admitted), `GET /api/source-map` (the watcher's source-grounding callback, also read by the console's Source Map page) |
 
   Unchanged by AZ27: requests with **no principal** (auth disabled), **service**
   principals (`isService` — their scopes are per-application permissions an
@@ -526,11 +569,12 @@ JWKS and token endpoints, the roles claim, and the client-credentials scope
 | Flow-scoped check, `can` / `canAny` / `assertCan` / `readableFlowIds`, roleless-human alert, privileged-action gate (`requirePrivilege`) | `apps/api/src/auth/capabilities.ts` |
 | Entra boot check (no role grants with auth on); production auth refusal (AZ35) | `apps/api/src/platform/config.ts` (`authorizationConfigIssues`, `productionSafetyIssues`) |
 | Startup auth/security-posture log (AZ35) | `apps/api/src/platform/security-posture.ts` |
-| Flow-scoped reads (AZ30–AZ34) | `apps/api/src/features/{snapshots,knowledge,questions}/routes.ts`, `apps/api/src/features/jobs/visibility.ts`, `apps/api/src/stores/{question-log-store,postgres-question-log-store}.ts` (`flowIds` filter) |
+| Flow-scoped reads (AZ30–AZ34, AZ37) | `apps/api/src/features/{snapshots,knowledge,questions,source-sync,reconciliations,maintenance-runs,questionnaires,questionnaire-imports,seed}/routes.ts`, `apps/api/src/features/jobs/visibility.ts`, `apps/api/src/stores/{question-log-store,postgres-question-log-store}.ts` (`flowIds` filter) |
 | MCP production refusal + delegation check (AZ35/AZ36) | `apps/mcp/src/http.ts` (`mcpProductionIssues`, `createDelegationCheck`), `packages/auth/src/on-behalf-of.ts` (`tokenGrantsOnBehalfOf`) |
 | Capability set, `KNOWLEDGE_ROLE_GRANTS` parsing | `apps/api/src/stores/knowledge-repositories.ts` (`getConfiguredRoleGrants`) |
 | Enforcement points (`assertCan`) | `apps/api/src/features/{ask,retrieve,route}/routes.ts`, `apps/api/src/features/config/routes.ts` (`/admin/reset`) |
-| Enforcement points (`requirePrivilege`, AZ27) | `apps/api/src/features/{config,jobs,questions,scheduled-tasks,patrol,source-sync,seed,knowledge,proposals}/routes.ts` |
+| Drafting overrides held to the flow (AZ38) | `apps/api/src/features/proposals/service.ts` (`resolveDraftTargets`, `draftFromGaps`'s `crossFlowOverrides`), `apps/api/src/features/{proposals,gaps}/routes.ts`, `apps/api/src/platform/source-descriptors.ts` (`projectSourceDescriptors`) |
+| Enforcement points (`requirePrivilege`, AZ27) | `apps/api/src/features/{config,jobs,questions,scheduled-tasks,patrol,source-sync,seed,knowledge,proposals,source-map}/routes.ts` |
 
 ## Tests (behavioural contract)
 
@@ -538,7 +582,8 @@ JWKS and token endpoints, the roles claim, and the client-credentials scope
 endpoint defaults, claim mapping, form-encoded client-credentials, legacy-env
 fallbacks), `apps/api/src/platform/config.test.ts`, `apps/watcher/src/config.test.ts`,
 `apps/api/src/auth/{capabilities,middleware,middleware.delegation,privileged-routes,read-routes.flow-scope}.test.ts`,
-`apps/api/src/features/{retrieve,route}/routes.flow-scope.test.ts`,
+`apps/api/src/features/{retrieve,route,proposals,gaps}/routes.flow-scope.test.ts` (incl. AZ38
+drafting overrides), `apps/api/src/platform/source-descriptors.test.ts`,
 `apps/api/src/features/jobs/routes.worker-auth.test.ts`,
 `apps/api/src/stores/{question-log-store,postgres-question-log-store}.test.ts` (flow filter),
 `apps/api/src/platform/security-posture.test.ts`, `apps/mcp/src/http.test.ts` (delegation
