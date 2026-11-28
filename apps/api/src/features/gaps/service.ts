@@ -52,13 +52,15 @@ export async function listClusters(ctx: AppContext, limit: number): Promise<Pers
 }
 
 // Drafts one proposal from a persisted cluster. The cluster's own flow routes the
-// draft, so the caller only supplies optional target/destination overrides.
+// draft, so the caller only supplies optional target/destination overrides; a
+// destination override must be the cluster flow's own unless crossFlowOverrides is
+// set (docs/authorization.md AZ38 — enforced in draftFromGaps).
 // Drafting is enqueue-only: the proposal is created later by the AI-job completion
 // path, which links it back to its cluster.
 export async function draftFromCluster(
   ctx: AppContext,
   clusterId: string,
-  overrides: { targetPath?: string; destinationId?: string },
+  overrides: { targetPath?: string; destinationId?: string; crossFlowOverrides?: boolean },
   // The maintenance fan-out budget (#288b), passed only by the reconciler's
   // autonomous drafting path. When present the draft enqueue admits through it and
   // a shed returns { ok:false, code:"capacity" }; the on-demand path omits it.
@@ -86,6 +88,7 @@ export async function draftFromCluster(
     candidateScope: { kind: "flow", flowId: cluster.flowId },
     targetPath: overrides.targetPath,
     destinationId: overrides.destinationId,
+    crossFlowOverrides: overrides.crossFlowOverrides,
     openPullRequests,
     gapClusterId: clusterId,
     ...(admission ? { admission } : {})

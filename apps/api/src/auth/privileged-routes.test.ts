@@ -14,6 +14,7 @@ import { fixPatrolRoutes } from "../features/patrol/routes.js";
 import { questionRoutes } from "../features/questions/routes.js";
 import { scheduledTaskRoutes } from "../features/scheduled-tasks/routes.js";
 import { seedRoutes } from "../features/seed/routes.js";
+import { sourceMapRoutes } from "../features/source-map/routes.js";
 import { sourceSyncRoutes } from "../features/source-sync/routes.js";
 
 // docs/authorization.md AZ27: on a provider whose user-token scopes are not
@@ -57,6 +58,7 @@ function appFor(ctx: AppContext, who: Principal): Hono {
   app.route("/scheduled-tasks", scheduledTaskRoutes(ctx));
   app.route("/fix-patrol", fixPatrolRoutes(ctx));
   app.route("/source-sync", sourceSyncRoutes(ctx));
+  app.route("/source-map", sourceMapRoutes(ctx));
   app.route("/flows", seedRoutes(ctx));
   app.route("/knowledge", knowledgeRoutes(ctx));
   app.route("/proposals", proposalRoutes(ctx));
@@ -88,6 +90,9 @@ const ROUTES: PrivilegedRoute[] = [
   { capability: "ops", method: "POST", path: "/fix-patrol/improve/run", body: { flowId: "missing" } },
   { capability: "ops", method: "POST", path: "/source-sync/run", body: { flowId: "missing" } },
   { capability: "ops", method: "POST", path: "/knowledge/repositories/index", body: { repositoryId: "missing" } },
+  // The watcher's source-map context callback, also read by the console's
+  // Source Map page: an ops read, not something every signed-in user may pull.
+  { capability: "ops", method: "GET", path: "/source-map?sourceIds=missing" },
   // The maintenance watcher's verify_gap_closure callback: its service identity
   // is admitted ("allows a genuine service principal" below).
   { capability: "ops", method: "POST", path: "/proposals/missing/verify-closure" }

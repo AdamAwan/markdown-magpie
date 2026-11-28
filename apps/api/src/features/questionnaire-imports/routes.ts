@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import type { AppContext } from "../../context.js";
 import { requireScopes } from "../../auth/middleware.js";
-import { assertCan } from "../../auth/capabilities.js";
+import { assertCan, can } from "../../auth/capabilities.js";
 import { HttpError } from "../../http/errors.js";
 import { rateLimit } from "../../http/rate-limit.js";
 import { confirmImportSchema } from "./schema.js";
@@ -16,7 +16,9 @@ import {
 // Uploading a questionnaire file, mounted at /api/questionnaire-imports
 // (docs/questionnaires.md Q29+). Upload sits under the `trigger` tier for the
 // same reason creation does — it fans out AI work — and every read is
-// flow-scoped through the import's own flow, cross-flow reading as 404.
+// flow-scoped through the import's own flow: an import the caller cannot read
+// reads as 404, never 403 (docs/authorization.md AZ30); confirm/discard then
+// need `manage` on top.
 
 export function questionnaireImportRoutes(ctx: AppContext): Hono {
   const app = new Hono();
@@ -57,10 +59,9 @@ export function questionnaireImportRoutes(ctx: AppContext): Hono {
 
   app.get("/:id", requireScopes("read:knowledge"), async (c) => {
     const view = await getQuestionnaireImport(ctx, c.req.param("id"));
-    if (!view) {
+    if (!view || !can(ctx, c, "read", view.import.flowId)) {
       throw new HttpError(404, "import_not_found");
     }
-    assertCan(ctx, c, "read", view.import.flowId);
     return c.json(view);
   });
 
@@ -75,7 +76,7 @@ export function questionnaireImportRoutes(ctx: AppContext): Hono {
     }),
     async (c) => {
       const found = await ctx.stores.questionnaireImports.get(c.req.param("id"));
-      if (!found) {
+      if (!found || !can(ctx, c, "read", found.flowId)) {
         throw new HttpError(404, "import_not_found");
       }
       assertCan(ctx, c, "manage", found.flowId);
@@ -93,7 +94,7 @@ export function questionnaireImportRoutes(ctx: AppContext): Hono {
 
   app.delete("/:id", requireScopes("manage:knowledge"), async (c) => {
     const found = await ctx.stores.questionnaireImports.get(c.req.param("id"));
-    if (!found) {
+    if (!found || !can(ctx, c, "read", found.flowId)) {
       throw new HttpError(404, "import_not_found");
     }
     assertCan(ctx, c, "manage", found.flowId);

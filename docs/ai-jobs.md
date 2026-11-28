@@ -746,7 +746,8 @@ specific but never leaks the provider's response body.
   maintained by the agents themselves, unique on `(source_id, topic)`, strictly **internal
   metadata** that never enters answer retrieval, user-facing output, or the indexed KB.
 - **J46** — **Read path.** At workspace preparation for any source-grounded job the watcher
-  fetches `GET /api/source-map?sourceIds=…` (scope `manage:jobs`; comma-separated ids; the
+  fetches `GET /api/source-map?sourceIds=…` (scope `manage:jobs`, and `ops` on `*` for a
+  human caller on Entra — authorization.md AZ27; comma-separated ids; the
   ≤100 most-recently-updated entries per source, capped 100 reads per source per request; 400
   on missing/malformed `sourceIds`) and renders the hints to the prompt as **unverified**,
   framed as updatable. The fetch is best-effort — rendered only for sources that respond, and

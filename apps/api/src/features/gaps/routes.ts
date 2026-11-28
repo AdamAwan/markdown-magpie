@@ -53,7 +53,8 @@ export function gapRoutes(ctx: AppContext): Hono {
   );
 
   // Manually draft a proposal for one persisted cluster. The body is optional;
-  // targetPath/destinationId override the flow's defaults when supplied.
+  // targetPath/destinationId override the flow's defaults when supplied (a
+  // destination outside the cluster's flow is a 404 unless the caller manages "*").
   app.post(
     "/clusters/:id/proposal",
     requireScopes("manage:knowledge"),
@@ -75,7 +76,13 @@ export function gapRoutes(ctx: AppContext): Hono {
       }
       assertCan(ctx, c, "manage", cluster.flowId);
 
-      const outcome = await gapsService.draftFromCluster(ctx, id, { targetPath, destinationId });
+      const outcome = await gapsService.draftFromCluster(ctx, id, {
+        targetPath,
+        destinationId,
+        // `manage` on the cluster's flow covers only that flow's destination;
+        // targeting another needs `manage` on "*" (AZ38).
+        crossFlowOverrides: can(ctx, c, "manage", undefined)
+      });
       if (!outcome.ok) {
         return c.json({ error: outcome.code }, 404);
       }

@@ -64,7 +64,9 @@ maintenance job, per flow, per source.
   count (Jaccard > 0.5, capped at 5) tracks agreement. Write caps bound updates per job
   and entries per source.
 - **S10** — Source maps are **internal navigation metadata only**: fetched by the watcher
-  through the scoped-context callback `GET /api/source-map` (`manage:jobs`) and injected
+  through the scoped-context callback `GET /api/source-map` (`manage:jobs`, plus `ops` on
+  `*` for a human on Entra — authorization.md AZ27; the console's Source Map page is its
+  only human reader) and injected
   into source-grounded prompts framed as unverified hints to be verified against the
   repository before being relied on. They MUST NOT appear in answer retrieval or any
   user-facing output.
@@ -94,7 +96,7 @@ maintenance job, per flow, per source.
   (`read:knowledge`, 404 `source_sync_run_not_found`).
 - `POST /api/source-sync/run` (`manage:jobs`, rate-limited; optional `{flowId}`; returns
   `{runIds}`).
-- `GET /api/source-map?sourceIds=` (`manage:jobs`; 400 `source_ids_required` if empty).
+- `GET /api/source-map?sourceIds=` (`manage:jobs` + AZ27 `ops`; 400 `source_ids_required` if empty).
 - (Retired: `GET /api/source-sync/runs/:id/execution-context`.)
 
 ## Code map

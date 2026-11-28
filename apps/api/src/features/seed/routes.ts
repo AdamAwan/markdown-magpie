@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import type { AppContext } from "../../context.js";
 import { requireScopes } from "../../auth/middleware.js";
-import { assertCan, requirePrivilege } from "../../auth/capabilities.js";
+import { assertCan, can, requirePrivilege } from "../../auth/capabilities.js";
 import { HttpError } from "../../http/errors.js";
 import { rateLimit } from "../../http/rate-limit.js";
 import {
@@ -85,19 +85,18 @@ export function seedRoutes(ctx: AppContext): Hono {
   return app;
 }
 
-// Plan-scoped review routes mounted under /api/seed-plans. Every route loads
-// the plan first and 404s when missing, THEN authorizes against the plan's
-// flow — the cross-flow-as-404 convention holds because unknown ids 404
-// before any authz signal.
+// Plan-scoped review routes mounted under /api/seed-plans. Every route needs
+// `manage` on the plan's flow, and a plan the caller cannot manage reads as 404
+// exactly like a missing one — never 403, which would confirm the id exists in
+// another flow (docs/authorization.md AZ30).
 export function seedPlanRoutes(ctx: AppContext): Hono {
   const app = new Hono();
 
   app.get("/:id", requireScopes("manage:jobs"), async (c) => {
     const plan = await getSeedPlan(ctx, c.req.param("id"));
-    if (!plan) {
+    if (!plan || !can(ctx, c, "manage", plan.flowId)) {
       throw new HttpError(404, "plan_not_found");
     }
-    assertCan(ctx, c, "manage", plan.flowId);
     return c.json({ plan });
   });
 
@@ -113,10 +112,9 @@ export function seedPlanRoutes(ctx: AppContext): Hono {
     }),
     async (c) => {
       const plan = await getSeedPlan(ctx, c.req.param("id"));
-      if (!plan) {
+      if (!plan || !can(ctx, c, "manage", plan.flowId)) {
         throw new HttpError(404, "plan_not_found");
       }
-      assertCan(ctx, c, "manage", plan.flowId);
       const outcome = await patchSeedPlan(ctx, plan.id, c.req.valid("json"));
       if (!outcome.ok) {
         throw new HttpError(outcome.code === "plan_not_found" ? 404 : 409, outcome.code);
@@ -131,10 +129,9 @@ export function seedPlanRoutes(ctx: AppContext): Hono {
   // failure completes the remainder.
   app.post("/:id/approve", requireScopes("manage:jobs"), async (c) => {
     const plan = await getSeedPlan(ctx, c.req.param("id"));
-    if (!plan) {
+    if (!plan || !can(ctx, c, "manage", plan.flowId)) {
       throw new HttpError(404, "plan_not_found");
     }
-    assertCan(ctx, c, "manage", plan.flowId);
     const outcome = await approveSeedPlan(ctx, plan.id);
     if (!outcome.ok) {
       if (outcome.code === "plan_not_found") {
@@ -158,10 +155,9 @@ export function seedPlanRoutes(ctx: AppContext): Hono {
     }),
     async (c) => {
       const plan = await getSeedPlan(ctx, c.req.param("id"));
-      if (!plan) {
+      if (!plan || !can(ctx, c, "manage", plan.flowId)) {
         throw new HttpError(404, "plan_not_found");
       }
-      assertCan(ctx, c, "manage", plan.flowId);
       const { instruction } = c.req.valid("json");
       const outcome = await requestSeedPlanRevision(ctx, plan.id, instruction);
       if (!outcome.ok) {
@@ -173,10 +169,9 @@ export function seedPlanRoutes(ctx: AppContext): Hono {
 
   app.post("/:id/dismiss", requireScopes("manage:jobs"), async (c) => {
     const plan = await getSeedPlan(ctx, c.req.param("id"));
-    if (!plan) {
+    if (!plan || !can(ctx, c, "manage", plan.flowId)) {
       throw new HttpError(404, "plan_not_found");
     }
-    assertCan(ctx, c, "manage", plan.flowId);
     const outcome = await dismissSeedPlan(ctx, plan.id);
     if (!outcome.ok) {
       throw new HttpError(outcome.code === "plan_not_found" ? 404 : 409, outcome.code);

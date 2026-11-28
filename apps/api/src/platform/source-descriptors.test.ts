@@ -23,7 +23,7 @@ describe("projectSourceDescriptors", () => {
     ]);
   });
 
-  it("defaults to the first three configured sources when no ids are requested", () => {
+  it("defaults to the first three configured sources when no flow resolved (ids undefined)", () => {
     const deps = depsWith(
       ["a", "b", "c", "d"].map((id) => ({ id, name: id, kind: "local" as const, path: `/srv/${id}` }))
     );
@@ -31,6 +31,14 @@ describe("projectSourceDescriptors", () => {
       projectSourceDescriptors(deps, undefined).map((d) => d.id),
       ["a", "b", "c"]
     );
+  });
+
+  it("selects nothing for an empty id list — a known flow's sources never fall back to others' (AZ38)", () => {
+    const deps = depsWith(
+      ["a", "b", "c", "d"].map((id) => ({ id, name: id, kind: "local" as const, path: `/srv/${id}` }))
+    );
+    assert.deepEqual(projectSourceDescriptors(deps, []), []);
+    assert.deepEqual(projectSourceDescriptors(deps, ["  "]), []);
   });
 
   it("carries an internet source's fetch allowlist onto the descriptor (#242)", () => {

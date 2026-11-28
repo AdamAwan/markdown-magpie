@@ -208,10 +208,12 @@ The API is a [Hono](https://hono.dev) app served under `/api`. It listens on `PO
   and MUST log one `event=security_posture` line (auth required/provider/issuer/audience,
   memory-backed stores, CORS policy, overrides) plus a warning per insecure posture.
 - **API18** — **Flow-scoped reads.** The `read:knowledge` reads of questions, snapshots,
-  indexed knowledge and jobs apply the flow-scoped capabilities: lists are filtered to the
-  caller's readable flows with totals over the visible set, a cross-flow id is a `404`, and
-  job content from other flows is redacted rather than hidden
-  ([authorization.md](./authorization.md) AZ30–AZ34). Unchanged when no
+  indexed knowledge (repositories and stats included), jobs, source-sync runs,
+  reconciliation decisions, maintenance runs and questionnaires (plus their imports and
+  seed plans) apply the flow-scoped capabilities: lists are filtered to the caller's
+  readable flows with totals over the visible set, a cross-flow id is a `404`, and job
+  content from other flows is redacted rather than hidden
+  ([authorization.md](./authorization.md) AZ30–AZ34, AZ37). Unchanged when no
   `KNOWLEDGE_ROLE_GRANTS` are configured, with auth off, and for service principals.
 
 ## Mount map
@@ -463,10 +465,11 @@ are still used as fallbacks when `KNOWLEDGE_SOURCES` / `KNOWLEDGE_DESTINATIONS` 
 
 ### `GET /api/knowledge/repositories`
 
-Lists indexed repositories.
+Lists indexed repositories, paginated (API11). Flow-scoped (API18): only the destinations
+of flows the caller holds `read` or `ask` on, and `total` counts the same set.
 
 ```json
-{ "repositories": [ RepositoryRef, ... ] }
+{ "repositories": [ RepositoryRef, ... ], "total": 1 }
 ```
 
 ### `GET /api/knowledge/documents`
@@ -481,7 +484,8 @@ the same set.
 
 ### `GET /api/knowledge/stats`
 
-Index counts.
+Index counts. Flow-scoped (API18): a restricted caller's counts cover only the destinations
+of flows it holds `read` or `ask` on.
 
 ```json
 { "repositoryCount": 1, "documentCount": 12, "sectionCount": 84 }
@@ -767,7 +771,7 @@ The `process_gaps_to_pull_requests` maintenance job POSTs here on its ~10-minute
 
 ### `POST /api/gaps/clusters/:id/proposal`
 
-Scope `manage:jobs`. Manually drafts one proposal for a persisted cluster, links the
+Scope `manage:knowledge`, plus `manage` on the cluster's flow. Manually drafts one proposal for a persisted cluster, links the
 proposal to the cluster, and queues it for publication. The cluster's own flow routes the
 draft, so the body is optional:
 
@@ -775,11 +779,15 @@ draft, so the body is optional:
 { "targetPath": "optional/path.md", "destinationId": "optional-destination" }
 ```
 
-Both fields are optional and override the flow's defaults when supplied. Drafting is
-enqueue-only: the response is `{ "ok": true, "job": Job }`, and the proposal is created when
-the watcher completes the `draft_markdown_proposal` job.
+Both fields are optional and override the flow's defaults when supplied; `destinationId`
+must be the cluster flow's own destination unless the caller holds `manage` on `*`
+([authorization.md AZ38](./authorization.md)). Drafting is enqueue-only: the response is
+`{ "ok": true, "job": Job }`, and the proposal is created when the watcher completes the
+`draft_markdown_proposal` job.
 
-- `404 cluster_not_found` — no active cluster with that id.
+- `404 cluster_not_found` — no active cluster with that id (or one in a flow the caller cannot read).
+- `404 destination_not_found` — `destinationId` is not the cluster flow's destination, for a
+  caller without `manage` on `*`.
 
 ## Seeding (plans)
 
@@ -803,6 +811,8 @@ List a flow's plans (newest first, `{ "plans": [SeedPlan, ...] }`) or fetch one
 persona?, charterProposed, personaProposed, items, rationale, notes?, outlineJobId,
 sourceHash, createdAt, updatedAt }`; each item has a stable `id`, a per-item `status`
 (`proposed | approved | dismissed`) and, once approval enqueued its draft, a `draftJobId`.
+Every `/api/seed-plans/:id` route needs `manage` on the plan's flow; a plan the caller
+cannot manage reads as `404 plan_not_found`, like a missing one (API18).
 
 ### `PATCH /api/seed-plans/:id`
 
@@ -854,7 +864,9 @@ reconciliation), and starts the answer drip. Returns `201 { "questionnaire": Que
 ### `GET /api/questionnaires` / `GET /api/questionnaires/:id`
 
 Summaries (with per-status counts) / the full worksheet. Reading a worksheet also resumes a
-stalled answer drip. `read:knowledge` + flow `read`; unknown or cross-flow ids read as 404.
+stalled answer drip. `read:knowledge` + flow `read`: the list holds only readable flows'
+questionnaires, and unknown or cross-flow ids read as 404 — on the export and approve
+routes too (API18).
 
 ### `GET /api/questionnaires/:id/export?format=md|csv`
 
@@ -909,8 +921,12 @@ ones. Evidence and triggering questions are unioned across every gap in the requ
 ```
 
 `sourceIds` and `destinationId` are optional. At least one summary must match an existing
-gap candidate. When omitted, proposal jobs use the configured sources by default and the
-only configured destination when one exists.
+gap candidate. When omitted (or `sourceIds` is empty), the draft uses the resolved flow's own
+sources and destination; with no resolved flow, the first three configured sources and the
+only configured destination when one exists. Overrides are held to the flow
+([authorization.md AZ38](./authorization.md)): unless the caller holds `manage` on `*`, every
+`sourceIds` entry must be one of the flow's sources and `destinationId` must be the flow's
+destination.
 
 The proposal's location is owned by the system, not the caller: the file lands at
 `<destination docs subpath>/<title-slug>.md` (repository root when the destination has no
@@ -923,7 +939,10 @@ Drafting is **enqueue-only**: the route records the request and enqueues a
 created later by the job-completion path. The route never drafts inline.
 
 - `400 gap_summary_required` — empty or missing summary.
+- `403 forbidden` — the caller lacks `manage` on `flowId` (or names no flow without `manage` on `*`).
 - `404 gap_candidate_not_found` — no candidate matches the summary.
+- `404 source_not_found` / `404 destination_not_found` — an override names a source or
+  destination outside the flow (or one that does not exist), for a caller without `manage` on `*`.
 - `202` — `{ "job": Job, "links": { "job": "/api/jobs/:id", "wait": "/api/jobs/:id/wait", "cancel": "/api/jobs/:id/cancel", "proposals": "/api/proposals" } }`.
 
 ### `POST /api/proposals/bulk`
@@ -1195,7 +1214,10 @@ conflict in a flow the principal cannot read returns **404**, not 403.
 
 ### `GET /api/source-map?sourceIds=…`
 
-Scope `manage:jobs`. Retrieves navigation hints for source-grounded job execution. Query
+Scope `manage:jobs`; on a provider without per-user scopes (Entra) a human also needs the
+`ops` capability on `*` ([authorization.md](./authorization.md) AZ27). Callers are the
+watcher and the console's Source Map page. Retrieves navigation hints for source-grounded
+job execution. Query
 parameter `sourceIds` is required and accepts a comma-separated list of source IDs to fetch
 hints for. Read cap: 100 entries per requested source per request.
 
@@ -1259,14 +1281,17 @@ patrols the default (unscoped) flow. `400 <code>` on a guard failure.
 here and the generative step is enqueued (the plan job's completion finishes the run). Body optional
 (`{ "flowId"? }`); an absent flowId watches every configured git source. Returns
 `{ "runIds": string[] }`. `runs` / `runs/:id` (scope `read:knowledge`) are the read-only run
-history (`404 source_sync_run_not_found`).
+history (`404 source_sync_run_not_found`), flow-scoped (API18): only runs in flows the
+caller can `read` are listed, an all-sources run (no `flowId`) needs `read` on `*`, and any
+other run reads as 404.
 
 ### `GET /api/maintenance-runs?limit=<n>&taskType=<t>&flowId=<f>`
 
 Scope `read:knowledge`. Read-only run history for the scheduled maintenance tasks, surfaced
 on the Schedules page. Newest-first; `limit` defaults to `30`. Optional `taskType` (one of
 `correctness_patrol`, `editorial_patrol`, `process_gaps_to_pull_requests`; an unknown value
-is ignored) and `flowId` filters. Returns `{ "runs": [ ... ] }`.
+is ignored) and `flowId` filters. Returns `{ "runs": [ ... ] }`, flow-scoped (API18): only
+runs in flows the caller can `read` (a flow-less run needs `*`).
 
 ### `GET /api/scheduled-tasks` · `POST /api/scheduled-tasks/:key/settings` · `POST /api/scheduled-tasks/:key/run`
 
@@ -1283,8 +1308,9 @@ is ignored) and `flowId` filters. Returns `{ "runs": [ ... ] }`.
 ### `GET /api/reconciliations?limit=<n>`
 
 Scope `read:knowledge`. The reconciler's recent clustering decisions (merges/splits) with
-the model's rationale and the critic's verdict — most recent first, across all flows.
-`limit` defaults to `50`. Returns `{ "decisions": [ ... ] }`.
+the model's rationale and the critic's verdict — most recent first, limited to the flows the
+caller can `read` (an un-routed decision needs `*`; API18). `limit` defaults to `50`.
+Returns `{ "decisions": [ ... ] }`.
 
 ### `GET /api/snapshots` · `GET /api/snapshots/:flowId`
 

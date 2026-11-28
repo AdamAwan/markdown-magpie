@@ -62,7 +62,7 @@ export function knowledgeRoutes(ctx: AppContext): Hono {
   app.get("/repositories", requireScopes("read:knowledge"), (c) => {
     const limit = parseLimit(c.req.query("limit") ?? null, 50);
     const offset = parseOffset(c.req.query("offset") ?? null);
-    return c.json(knowledgeService.listRepositories(ctx, { limit, offset }));
+    return c.json(knowledgeService.listRepositories(ctx, { limit, offset }, readableRepositories(c)));
   });
 
   app.get("/documents", requireScopes("read:knowledge"), (c) => {
@@ -71,7 +71,9 @@ export function knowledgeRoutes(ctx: AppContext): Hono {
     return c.json(knowledgeService.listDocuments(ctx, { limit, offset }, readableRepositories(c)));
   });
 
-  app.get("/stats", requireScopes("read:knowledge"), (c) => c.json(knowledgeService.stats(ctx)));
+  app.get("/stats", requireScopes("read:knowledge"), (c) =>
+    c.json(knowledgeService.stats(ctx, readableRepositories(c)))
+  );
 
   // Citation-usage report — how often each section/document has been cited by an
   // answer, ranked least-used first by default so a knowledge-base trim has

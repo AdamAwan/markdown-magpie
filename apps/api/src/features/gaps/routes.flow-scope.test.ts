@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Hono } from "hono";
 import type { Principal } from "@magpie/auth";
+import { RuntimeConfigHolder } from "../../config-holder.js";
 import { makeTestContext } from "../../test-support/context.js";
 import type { AppContext } from "../../context.js";
 import { onError } from "../../http/errors.js";
+import { logger } from "../../logger.js";
 import { gapRoutes } from "./routes.js";
 
 // Verifies the gap routes apply flow-scoped authorization (clusters list filtering
@@ -38,6 +40,7 @@ function appFor(ctx: AppContext, who: Principal): Hono {
   app.use("*", async (c, next) => {
     c.set("authRequired", true);
     c.set("principal", who);
+    c.set("logger", logger);
     await next();
   });
   app.route("/gaps", gapRoutes(ctx));
@@ -108,5 +111,64 @@ describe("gap routes flow scoping", () => {
       body: JSON.stringify({ flowId: "eng" })
     });
     assert.equal(res.status, 403);
+  });
+});
+
+// A cluster draft's destination override is held to the cluster's own flow
+// (docs/authorization.md AZ38): another flow's destination reads as not-found for a
+// single-flow manager, while a wildcard manager may still retarget the draft.
+async function hrClusterCtx(): Promise<{ ctx: AppContext; clusterId: string }> {
+  const ctx = twoFlowCtx();
+  ctx.config = new RuntimeConfigHolder({ aiProvider: "openai-compatible" });
+  ctx.knowledgeConfig.roleGrants = {
+    "kb-hr-curators": { hr: ["read", "manage"] },
+    "kb-admins": { "*": ["read", "manage"] }
+  };
+  const log = await ctx.stores.questionLogs.record({
+    question: "How do I request parental leave?",
+    chatProvider: "openai-compatible",
+    retrievedSectionIds: [],
+    flowId: "hr"
+  });
+  await ctx.stores.questionLogs.recordManualGap(log.id, "Parental leave process");
+  const gapIds = await ctx.stores.questionLogs.gapIdsForSummary("Parental leave process", "hr");
+  const cluster = await ctx.stores.gapClusters.createCluster({ flowId: "hr", title: "Leave", revision: 1 });
+  await ctx.stores.gapClusters.assignGapToCluster(cluster.id, gapIds[0]);
+  return { ctx, clusterId: cluster.id };
+}
+
+async function draftCluster(app: Hono, clusterId: string, body: Record<string, unknown>): Promise<Response> {
+  return app.request(`/gaps/clusters/${clusterId}/proposal`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+}
+
+describe("cluster draft destination override is held to the flow (AZ38)", () => {
+  it("rejects another flow's destination for a single-flow manager", async () => {
+    const { ctx, clusterId } = await hrClusterCtx();
+    const res = await draftCluster(appFor(ctx, principal(["kb-hr-curators"])), clusterId, {
+      destinationId: "eng-kb"
+    });
+    assert.equal(res.status, 404);
+    assert.deepEqual(await res.json(), { error: "destination_not_found" });
+    assert.equal((await ctx.jobs.list({ type: "draft_markdown_proposal" })).jobs.length, 0);
+  });
+
+  it("accepts the flow's own destination", async () => {
+    const { ctx, clusterId } = await hrClusterCtx();
+    const res = await draftCluster(appFor(ctx, principal(["kb-hr-curators"])), clusterId, {
+      destinationId: "hr-kb"
+    });
+    assert.equal(res.status, 200);
+  });
+
+  it("still lets a wildcard manager retarget the draft", async () => {
+    const { ctx, clusterId } = await hrClusterCtx();
+    const res = await draftCluster(appFor(ctx, principal(["kb-admins"])), clusterId, { destinationId: "eng-kb" });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { job: { input: { destinationId?: string } } };
+    assert.equal(body.job.input.destinationId, "eng-kb");
   });
 });

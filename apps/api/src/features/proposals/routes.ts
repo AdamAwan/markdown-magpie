@@ -53,7 +53,10 @@ export function proposalRoutes(ctx: AppContext): Hono {
           targetPath: payload.targetPath,
           flowId: payload.flowId,
           sourceIds: payload.sourceIds,
-          destinationId: payload.destinationId
+          destinationId: payload.destinationId,
+          // `manage` on a flow covers only that flow's own sources and destination;
+          // steering a draft at other configuration needs `manage` on "*" (AZ38).
+          crossFlowOverrides: can(ctx, c, "manage", undefined)
         });
 
         if (!outcome.ok) {

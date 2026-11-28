@@ -118,14 +118,26 @@ export interface PaginationOptions {
   offset: number;
 }
 
+// The indexed repositories, paginated. With a `repositoryIds` restriction (a
+// flow-scoped caller) only those repositories are listed and counted.
 export function listRepositories(
   ctx: AppContext,
-  pagination: PaginationOptions
+  pagination: PaginationOptions,
+  repositoryIds?: readonly string[]
 ): { repositories: ReturnType<AppContext["stores"]["knowledgeIndex"]["listRepositories"]>; total: number } {
+  if (repositoryIds === undefined) {
+    return {
+      // Remote URLs are served credential-free (TM37): a stored remote may embed one.
+      repositories: ctx.stores.knowledgeIndex.listRepositories(pagination).map(withoutRemoteCredentials),
+      total: ctx.stores.knowledgeIndex.countRepositories()
+    };
+  }
+  const visible = ctx.stores.knowledgeIndex
+    .listRepositories()
+    .filter((repository) => repositoryIds.includes(repository.id));
   return {
-    // Remote URLs are served credential-free (TM37): a stored remote may embed one.
-    repositories: ctx.stores.knowledgeIndex.listRepositories(pagination).map(withoutRemoteCredentials),
-    total: ctx.stores.knowledgeIndex.countRepositories()
+    repositories: visible.slice(pagination.offset, pagination.offset + pagination.limit).map(withoutRemoteCredentials),
+    total: visible.length
   };
 }
 
@@ -281,8 +293,27 @@ export async function resolveDocumentFlow(
   return { known: true, ...(latest.flowId ? { flowId: latest.flowId } : {}) };
 }
 
-export function stats(ctx: AppContext): ReturnType<AppContext["stores"]["knowledgeIndex"]["getStats"]> {
-  return ctx.stores.knowledgeIndex.getStats();
+// Index counts. With a `repositoryIds` restriction the counts cover only those
+// repositories, so they describe the same set the caller's lists show.
+export function stats(
+  ctx: AppContext,
+  repositoryIds?: readonly string[]
+): ReturnType<AppContext["stores"]["knowledgeIndex"]["getStats"]> {
+  if (repositoryIds === undefined) {
+    return ctx.stores.knowledgeIndex.getStats();
+  }
+  const index = ctx.stores.knowledgeIndex;
+  const documentIds = new Set(
+    index
+      .listDocuments()
+      .filter((document) => repositoryIds.includes(document.repositoryId))
+      .map((document) => document.id)
+  );
+  return {
+    repositoryCount: index.listRepositories().filter((repository) => repositoryIds.includes(repository.id)).length,
+    documentCount: documentIds.size,
+    sectionCount: index.listSections().filter((section) => documentIds.has(section.documentId)).length
+  };
 }
 
 // The configured flows a caller can pin a question to (via /ask `flow`). Exposed
