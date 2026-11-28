@@ -1,0 +1,21 @@
+name: One-time production config fix
+on:
+  workflow_dispatch:
+jobs:
+  fix:
+    runs-on: [self-hosted, production, markdown-magpie]
+    steps:
+      - name: Set Magpie CORS and restart
+        run: |
+          set -euo pipefail
+          cd /home/adam/infra/vps
+          env_file=magpie/.env
+          if grep -q '^CORS_ALLOWED_ORIGINS=' "$env_file"; then
+            sed -i 's#^CORS_ALLOWED_ORIGINS=.*#CORS_ALLOWED_ORIGINS=https://magpie.awanserver.com#' "$env_file"
+          else
+            printf '\nCORS_ALLOWED_ORIGINS=https://magpie.awanserver.com\n' >> "$env_file"
+          fi
+          docker compose up -d --no-deps magpie-api
+          docker compose up -d --no-deps magpie-web magpie-watcher magpie-mcp-http
+          sleep 8
+          docker compose ps -a magpie-api magpie-web magpie-mcp-http
