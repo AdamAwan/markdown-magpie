@@ -38,6 +38,7 @@ import { PROPOSAL_STATUSES, TERMINAL_PROPOSAL_STATUSES, resolveProposalTargetPat
 import type { AppContext } from "../../context.js";
 import type { ProposalListOptions } from "../../stores/proposal-store.js";
 import type { GapCandidateScope } from "../../stores/question-log-store.js";
+import type { ConfiguredKnowledgeFlow } from "../../stores/knowledge-repositories.js";
 import {
   defaultDestinationId,
   destinationSubpath,
@@ -1451,8 +1452,16 @@ export async function draftFromGaps(
     // manager may make (the route's assertCan enforces that). The cluster path
     // passes it explicitly so the un-routed/default flow stays scoped too.
     candidateScope?: GapCandidateScope;
+    // Caller-supplied grounding/target overrides. Unless crossFlowOverrides is set
+    // they must be the resolved flow's own configuration (docs/authorization.md
+    // AZ38); anything else returns source_not_found / destination_not_found.
     sourceIds?: string[];
     destinationId?: string;
+    // Whether sourceIds/destinationId may name configuration outside the resolved
+    // flow. Only a caller holding `manage` on "*" (or a permissive carve-out — auth
+    // off, no grants configured, a service principal) may; the routes compute it
+    // with `can(ctx, c, "manage", undefined)`. Defaults to false (fail closed).
+    crossFlowOverrides?: boolean;
     // The flow's in-flight proposals / open PRs to make the drafter aware of.
     // Optional and defaults to none, so the on-demand HTTP path stays unchanged.
     openPullRequests?: OpenPullRequestContext[];
@@ -1523,8 +1532,12 @@ export async function draftFromGaps(
   // this routes the draft to that flow's destination + sources even on the
   // autonomous gap-to-PR path, which passes no override.
   const flow = selectFlow(deps, overrides.flowId ?? derivedFlowId(matched));
-  const sourceIds = overrides.sourceIds ?? flow?.sourceIds;
-  const destinationId = overrides.destinationId?.trim() || flow?.destinationId || defaultDestinationId(deps);
+  const targets = resolveDraftTargets(flow, overrides);
+  if (!targets.ok) {
+    return targets;
+  }
+  const sourceIds = targets.sourceIds ?? flow?.sourceIds;
+  const destinationId = targets.destinationId ?? (flow?.destinationId || defaultDestinationId(deps));
   logger.info(
     {
       label,
@@ -1595,6 +1608,36 @@ export async function draftFromGaps(
 function derivedFlowId(candidates: GapCandidate[]): string | undefined {
   const flowIds = new Set(candidates.map((candidate) => candidate.flowId).filter(Boolean));
   return flowIds.size === 1 ? [...flowIds][0] : undefined;
+}
+
+// Normalises a draft's caller-supplied source/destination overrides and holds them
+// to the resolved flow's own configuration (docs/authorization.md AZ38). An absent
+// or blank override is "no override" — the flow's own sources/destination apply —
+// so an empty sourceIds list can never widen grounding beyond the flow. Unless
+// crossFlowOverrides is set, every named source must be one of the flow's
+// sourceIds and a named destination must be the flow's destination; an id that is
+// outside the flow and an id that does not exist at all are rejected identically
+// (404-style codes), so another flow's configuration is not enumerable. With no
+// resolved flow, a restricted caller can name nothing.
+function resolveDraftTargets(
+  flow: ConfiguredKnowledgeFlow | undefined,
+  overrides: { sourceIds?: string[]; destinationId?: string; crossFlowOverrides?: boolean }
+):
+  | { ok: true; sourceIds: string[] | undefined; destinationId: string | undefined }
+  | { ok: false; code: "source_not_found" | "destination_not_found" } {
+  const requestedSources = [...new Set((overrides.sourceIds ?? []).map((id) => id.trim()).filter(Boolean))];
+  const sourceIds = requestedSources.length > 0 ? requestedSources : undefined;
+  const destinationId = overrides.destinationId?.trim() || undefined;
+  if (!overrides.crossFlowOverrides) {
+    const flowSources = new Set(flow?.sourceIds ?? []);
+    if (sourceIds?.some((id) => !flowSources.has(id))) {
+      return { ok: false, code: "source_not_found" };
+    }
+    if (destinationId !== undefined && destinationId !== flow?.destinationId) {
+      return { ok: false, code: "destination_not_found" };
+    }
+  }
+  return { ok: true, sourceIds, destinationId };
 }
 
 // Stored on the proposal as a human-readable record of which gaps it closes.

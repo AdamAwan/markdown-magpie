@@ -5,9 +5,14 @@ import type { RepositoryDeps } from "./repositories.js";
 // Projects a flow's configured sources into the reference-only descriptors that
 // source-grounded job inputs carry. This replaced the API-side file sampling
 // (deleted with the corpus pipeline): no content is collected here; the watcher
-// resolves these references to traversable workspaces. Selection rules match the
-// sampler it replaced: explicit ids filter the configured set; no ids means the
-// first three configured sources.
+// resolves these references to traversable workspaces.
+//
+// `sourceIds` is a resolved flow's source list (or an override already held to it):
+// an array — even an empty one — selects exactly those configured sources, so a
+// flow with no sources grounds on nothing rather than on another flow's sources
+// (docs/authorization.md AZ38). `undefined` means NO flow resolved (the legacy
+// un-routed/default path, e.g. an unscoped patrol) and keeps the sampler's old
+// default of the first three configured sources.
 export function projectSourceDescriptors(deps: RepositoryDeps, sourceIds: string[] | undefined): SourceDescriptor[] {
   const selected = selectSources(deps.knowledgeConfig.sources, sourceIds);
   const descriptors: SourceDescriptor[] = [];
@@ -24,10 +29,10 @@ function selectSources(
   sources: ConfiguredKnowledgeRepository[],
   sourceIds: string[] | undefined
 ): ConfiguredKnowledgeRepository[] {
-  const requested = new Set((sourceIds ?? []).map((id) => id.trim()).filter(Boolean));
-  if (requested.size === 0) {
+  if (sourceIds === undefined) {
     return sources.slice(0, 3);
   }
+  const requested = new Set(sourceIds.map((id) => id.trim()).filter(Boolean));
   return sources.filter((source) => requested.has(source.id));
 }
 
