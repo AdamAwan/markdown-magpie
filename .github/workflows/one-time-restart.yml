@@ -1,0 +1,10 @@
+name: One-time Magpie restart
+on:
+  pull_request:
+    types: [opened, synchronize]
+jobs:
+  restart:
+    runs-on: [self-hosted, production, markdown-magpie]
+    steps:
+      - name: Restart Magpie
+        run: sudo /usr/local/bin/deploy-markdown-magpie
