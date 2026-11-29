@@ -29,5 +29,7 @@ Both live under `.claude/skills/`. Don't re-derive what they cover.
   fails on any of them. `npm run verify:fix` auto-fixes the prettier/eslint ones; knip has
   no autofix, so remove the unused export/import/dep it reports (a common trip: an `export`
   on a symbol only used within its own file — drop the `export`). Don't push red.
+- **Review before opening a PR.** A PreToolUse hook (`.claude/hooks/pre-pr-review.sh`)
+  blocks PR creation until `/code-review` and `/simplify` have run on the current HEAD.
 - **Commit and push little and often.**
 - **Update documentation** alongside code changes.
