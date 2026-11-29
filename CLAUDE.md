@@ -30,6 +30,6 @@ Both live under `.claude/skills/`. Don't re-derive what they cover.
   no autofix, so remove the unused export/import/dep it reports (a common trip: an `export`
   on a symbol only used within its own file — drop the `export`). Don't push red.
 - **Review before opening a PR.** A PreToolUse hook (`.claude/hooks/pre-pr-review.sh`)
-  blocks PR creation until `/code-review` and `/simplify` have run on the current HEAD.
+  blocks PR creation until `/code-review` and `/simplify` have run once on the branch.
 - **Commit and push little and often.**
 - **Update documentation** alongside code changes.
