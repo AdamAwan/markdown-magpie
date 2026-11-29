@@ -11,6 +11,19 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "mcp__github__create_pull_request|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/pre-pr-review.sh\"",
+            "timeout": 10,
+            "statusMessage": "Checking PR was reviewed"
+          }
+        ]
+      }
     ]
   }
 }
