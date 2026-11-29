@@ -68,8 +68,8 @@ callbacks. Weak or unanswerable questions feed the gaps subsystem
 - **R12** — On exhausting the rounds or hitting the pool cap, the loop issues a final
   `assess(…, forceAnswer = true)`.
 - **R13** — **Grounding verification.** After a draft answer, a second model call reviews
-  it against the cited sections (full text) plus uncited retrieved sections (headings
-  only). Unsupported claims are stripped, confidence is downgraded to `low`, and the
+  it against the cited sections only (full text); a claim backed only by an uncited
+  retrieved section is unsupported. Unsupported claims are stripped, confidence is downgraded to `low`, and the
   stripped claims are recorded as gaps. Verification is **skipped** when the answer is
   out-of-scope, has no sections, or is a low-confidence structured answer. It fails
   **open** for structured answers (an unparseable verdict keeps the draft) and

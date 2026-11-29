@@ -1017,11 +1017,10 @@ describe("ChatRunner", () => {
     assert.deepEqual(output.trace?.verification.unsupportedClaims, ["SOC 2 compliance status"]);
   });
 
-  it("sends cited sections in full but uncited retrieved sections as headings only to the verifier", async () => {
+  it("sends only the cited sections, in full, to the verifier", async () => {
     // The pool holds a cited section and a retrieved-but-uncited section. The verifier
-    // must see the cited body in full, the uncited section's heading only (its body
-    // withheld to save tokens), and the label that keeps an uncited-topic claim from
-    // being flagged as fabricated (#169 Part 1).
+    // must see the cited body in full and nothing at all of the uncited section — a
+    // heading it cannot read behind must never let a matching claim pass as grounded.
     const pool: RetrievedSection[] = [
       SECTIONS[0],
       {
@@ -1065,17 +1064,14 @@ describe("ChatRunner", () => {
       /\[section doc-1#deploy\] # Deploy\nRun the deploy script\./,
       "the cited section is shown in full"
     );
-    assert.match(verifyMessage, /\[section doc-2#extra\] # Extra context/, "the uncited section's heading is shown");
+    assert.doesNotMatch(verifyMessage, /doc-2#extra/, "the uncited section's id is withheld");
+    assert.doesNotMatch(verifyMessage, /Extra context/, "the uncited section's heading is withheld");
     assert.doesNotMatch(
       verifyMessage,
       /Uncited body that must not be re-sent\./,
       "the uncited section's body is withheld"
     );
-    assert.match(
-      verifyMessage,
-      /Also retrieved \(headings only/,
-      "uncited sections are grouped under the headings-only label"
-    );
+    assert.doesNotMatch(verifyMessage, /Also retrieved/, "there is no headings-only block");
   });
 
   it("keeps the drafted answer when the grounding verdict is unparseable (fails open)", async () => {
