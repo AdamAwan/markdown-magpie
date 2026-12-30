@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@ai-sdk/azure": "^4.0.149",
+    "@ai-sdk/azure": "^4.0.153",
     "@ai-sdk/openai-compatible": "^3.0.109",
     "@magpie/auth": "file:../../packages/auth",
     "@magpie/core": "file:../../packages/core",
@@ -21,7 +21,7 @@
     "@magpie/prompts": "file:../../packages/prompts",
     "@magpie/retrieval": "file:../../packages/retrieval",
     "@magpie/telemetry": "file:../../packages/telemetry",
-    "ai": "^7.1.15",
+    "ai": "^7.1.21",
     "tsx": "^4.23.16",
     "zod": "^4.6.7"
   },
